@@ -58,7 +58,7 @@ No `go get` is needed. `go.mod` has no `require` block, and `go mod tidy` keeps 
 ## Build
 
 ```bash
-git clone <repo-url> DA_SOCKET_MMT
+git clone https://github.com/kietminhpleiku/DA_SOCKET_MMT.git DA_SOCKET_MMT
 cd DA_SOCKET_MMT
 
 go build -o bin/chat ./cmd/chat     # current platform
