@@ -1,0 +1,11 @@
+# build output
+/bin/
+*.exe
+
+# received files (keep the directory)
+/downloads/*
+!/downloads/.gitkeep
+
+# captures and OS noise
+*.pcapng
+.DS_Store
