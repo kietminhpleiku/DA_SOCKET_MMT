@@ -8,6 +8,7 @@ Signatures frozen at the end of S0. Any change needs a one-line ADR entry here a
 Encode(Presence) string
 Decode([]byte) (Presence, error)
 ValidName(string) bool
+(Presence).Validate() error
 
 // discovery — owner A
 Start(Config) (*Service, error)
@@ -50,3 +51,4 @@ New(prompt string) *UI
 | Date | Change | Consumers |
 |---|---|---|
 | — | initial freeze | — |
+| 2026-11-07 | presence gains `(Presence).Validate() error` for the send path | discovery (A) |
