@@ -5,24 +5,22 @@ import (
 	"testing"
 )
 
+const testID = "0011aabb"
+
 func TestDecodeAccepts(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
 		want Presence
 	}{
-		{"protocol.md trailing pipe", "HELLO|alice|9999|online|0011aabb|", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: "0011aabb"}},
-		{"no trailing pipe", "HELLO|alice|9999|online|0011aabb", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: "0011aabb"}},
-		{"empty id field", "HELLO|alice|9999|online|", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline}},
-		{"four-field brief form", "HELLO|alice|9999|online", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline}},
-		{"nc line with newline", "HELLO|alice|9999|online\n", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline}},
-		{"nc line with crlf", "HELLO|alice|9999|online\r\n", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline}},
-		{"uppercase id normalized", "HELLO|alice|9999|online|0011AABB", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: "0011aabb"}},
-		{"away status", "HELLO|alice|9999|away", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusAway}},
-		{"multibyte name", "HELLO|Nguyễn|9999|online", Presence{Kind: KindHello, Name: "Nguyễn", TCPPort: 9999, Status: StatusOnline}},
-		{"bye with id and pipe", "BYE|alice|0011aabb|", Presence{Kind: KindBye, Name: "alice", ID: "0011aabb"}},
-		{"bye with id", "BYE|alice|0011aabb", Presence{Kind: KindBye, Name: "alice", ID: "0011aabb"}},
-		{"bye without id", "BYE|alice", Presence{Kind: KindBye, Name: "alice"}},
+		{"hello", "HELLO|alice|9999|online|" + testID, Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: testID}},
+		{"hello with lf", "HELLO|alice|9999|online|" + testID + "\n", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: testID}},
+		{"hello with crlf", "HELLO|alice|9999|online|" + testID + "\r\n", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: testID}},
+		{"uppercase id normalized", "HELLO|alice|9999|online|0011AABB", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: testID}},
+		{"away status", "HELLO|alice|9999|away|" + testID, Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusAway, ID: testID}},
+		{"multibyte name", "HELLO|Nguyễn|9999|online|deadbeef", Presence{Kind: KindHello, Name: "Nguyễn", TCPPort: 9999, Status: StatusOnline, ID: "deadbeef"}},
+		{"bye", "BYE|alice|" + testID, Presence{Kind: KindBye, Name: "alice", ID: testID}},
+		{"bye with crlf", "BYE|alice|" + testID + "\r\n", Presence{Kind: KindBye, Name: "alice", ID: testID}},
 	}
 
 	for _, tt := range tests {
@@ -45,22 +43,31 @@ func TestDecodeRejects(t *testing.T) {
 	}{
 		{"empty datagram", ""},
 		{"unknown kind", "PING|x"},
-		{"lowercase kind", "hello|alice|9999|online"},
-		{"port zero", "HELLO|alice|0|online"},
-		{"port too large", "HELLO|alice|65536|online"},
-		{"port not a number", "HELLO|alice|nope|online"},
-		{"bad status", "HELLO|alice|9999|busy"},
-		{"space in name", "HELLO|a b|9999|online"},
-		{"pipe in name", "HELLO|a|b|9999|online"},
-		{"empty name", "HELLO||9999|online"},
-		{"name too long", "HELLO|" + strings.Repeat("a", 33) + "|9999|online"},
+		{"lowercase kind", "hello|alice|9999|online|" + testID},
+
+		{"port zero", "HELLO|alice|0|online|" + testID},
+		{"port too large", "HELLO|alice|65536|online|" + testID},
+		{"port not a number", "HELLO|alice|nope|online|" + testID},
+		{"bad status", "HELLO|alice|9999|busy|" + testID},
+		{"space in name", "HELLO|a b|9999|online|" + testID},
+		{"pipe in name", "HELLO|a|b|9999|online|" + testID},
+		{"empty name", "HELLO||9999|online|" + testID},
+		{"name too long", "HELLO|" + strings.Repeat("a", 33) + "|9999|online|" + testID},
+
+		{"hello without id field", "HELLO|alice|9999|online"},
+		{"hello empty id", "HELLO|alice|9999|online|"},
+		{"hello trailing pipe", "HELLO|alice|9999|online|" + testID + "|"},
+		{"hello two trailing pipes", "HELLO|alice|9999|online|" + testID + "||"},
 		{"non-hex id", "HELLO|alice|9999|online|0011aabz"},
 		{"short id", "HELLO|alice|9999|online|0011aab"},
-		{"extra field", "HELLO|alice|9999|online|0011aabb|x"},
-		{"two trailing pipes", "HELLO|alice|9999|online|0011aabb||"},
-		{"bye extra field", "BYE|alice|0011aabb|x"},
+		{"extra field", "HELLO|alice|9999|online|" + testID + "|x"},
+
+		{"bye without id field", "BYE|alice"},
+		{"bye empty id", "BYE|alice|"},
+		{"bye trailing pipe", "BYE|alice|" + testID + "|"},
 		{"bye bad id", "BYE|alice|0011aabz"},
-		{"bye space in name", "BYE|a b|0011aabb"},
+		{"bye space in name", "BYE|a b|" + testID},
+		{"bye extra field", "BYE|alice|" + testID + "|x"},
 		{"bye missing name", "BYE"},
 	}
 
@@ -119,28 +126,23 @@ func TestEncode(t *testing.T) {
 		want string
 	}{
 		{
-			"hello with id",
+			"hello",
 			Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: "0011AABB"},
-			"HELLO|alice|9999|online|0011aabb|",
+			"HELLO|alice|9999|online|0011aabb",
 		},
 		{
-			"hello without id",
-			Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusAway},
-			"HELLO|alice|9999|away||",
+			"hello away",
+			Presence{Kind: KindHello, Name: "alice", TCPPort: 1, Status: StatusAway, ID: "deadbeef"},
+			"HELLO|alice|1|away|deadbeef",
 		},
 		{
-			"bye with id",
-			Presence{Kind: KindBye, Name: "alice", ID: "0011aabb"},
-			"BYE|alice|0011aabb|",
-		},
-		{
-			"bye without id",
-			Presence{Kind: KindBye, Name: "alice"},
-			"BYE|alice||",
+			"bye",
+			Presence{Kind: KindBye, Name: "alice", ID: "0011AABB"},
+			"BYE|alice|0011aabb",
 		},
 		{
 			"unknown kind yields empty string",
-			Presence{Kind: Kind("NOPE"), Name: "alice"},
+			Presence{Kind: Kind("NOPE"), Name: "alice", ID: testID},
 			"",
 		},
 	}
@@ -154,16 +156,29 @@ func TestEncode(t *testing.T) {
 	}
 }
 
+func TestEncodeHasNoTrailingSeparator(t *testing.T) {
+	for _, p := range []Presence{
+		{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: testID},
+		{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusAway, ID: testID},
+		{Kind: KindBye, Name: "alice", ID: testID},
+	} {
+		enc := Encode(p)
+		if strings.HasSuffix(enc, "|") {
+			t.Errorf("Encode(%+v) = %q, must not end with a separator", p, enc)
+		}
+	}
+}
+
 func TestRoundTrip(t *testing.T) {
 	tests := []struct {
 		name string
 		p    Presence
 	}{
 		{"hello upper id", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: "0011AABB"}},
-		{"hello away no id", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusAway}},
+		{"hello away", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusAway, ID: testID}},
 		{"hello multibyte name", Presence{Kind: KindHello, Name: "Nguyễn", TCPPort: 54321, Status: StatusOnline, ID: "deadbeef"}},
 		{"bye upper id", Presence{Kind: KindBye, Name: "alice", ID: "0011AABB"}},
-		{"bye no id", Presence{Kind: KindBye, Name: "alice"}},
+		{"bye", Presence{Kind: KindBye, Name: "alice", ID: testID}},
 	}
 
 	for _, tt := range tests {
@@ -188,11 +203,13 @@ func TestValidate(t *testing.T) {
 		name string
 		p    Presence
 	}{
-		{"pipe in name", Presence{Kind: KindHello, Name: "a|b", TCPPort: 9999, Status: StatusOnline}},
-		{"port zero", Presence{Kind: KindHello, Name: "alice", TCPPort: 0, Status: StatusOnline}},
-		{"port too large", Presence{Kind: KindHello, Name: "alice", TCPPort: 65536, Status: StatusOnline}},
-		{"bad status", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: "busy"}},
-		{"unknown kind", Presence{Kind: Kind("NOPE"), Name: "alice"}},
+		{"pipe in name", Presence{Kind: KindHello, Name: "a|b", TCPPort: 9999, Status: StatusOnline, ID: testID}},
+		{"port zero", Presence{Kind: KindHello, Name: "alice", TCPPort: 0, Status: StatusOnline, ID: testID}},
+		{"port too large", Presence{Kind: KindHello, Name: "alice", TCPPort: 65536, Status: StatusOnline, ID: testID}},
+		{"bad status", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: "busy", ID: testID}},
+		{"unknown kind", Presence{Kind: Kind("NOPE"), Name: "alice", ID: testID}},
+		{"missing id", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline}},
+		{"empty id", Presence{Kind: KindBye, Name: "alice"}},
 		{"bad id", Presence{Kind: KindBye, Name: "alice", ID: "xyz"}},
 	}
 	for _, tt := range bad {
@@ -207,10 +224,9 @@ func TestValidate(t *testing.T) {
 		name string
 		p    Presence
 	}{
-		{"hello minimum", Presence{Kind: KindHello, Name: "a", TCPPort: 1, Status: StatusAway}},
-		{"hello with id", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: "0011aabb"}},
-		{"bye without id", Presence{Kind: KindBye, Name: "alice"}},
-		{"bye with id", Presence{Kind: KindBye, Name: "alice", ID: "0011aabb"}},
+		{"hello minimum", Presence{Kind: KindHello, Name: "a", TCPPort: 1, Status: StatusAway, ID: testID}},
+		{"hello", Presence{Kind: KindHello, Name: "alice", TCPPort: 9999, Status: StatusOnline, ID: testID}},
+		{"bye", Presence{Kind: KindBye, Name: "alice", ID: testID}},
 	}
 	for _, tt := range good {
 		t.Run("accept "+tt.name, func(t *testing.T) {
@@ -221,13 +237,12 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// FuzzDecode checks that anything accepted survives a re-encode; the two sides
-// must never drift apart.
+// FuzzDecode checks that anything accepted survives a re-encode and remains
+// valid; the two sides must never drift apart.
 func FuzzDecode(f *testing.F) {
-	f.Add([]byte("HELLO|alice|9999|online|0011aabb|"))
-	f.Add([]byte("HELLO|alice|9999|online"))
-	f.Add([]byte("BYE|alice"))
-	f.Add([]byte("BYE|alice|0011aabb|"))
+	f.Add([]byte("HELLO|alice|9999|online|0011aabb"))
+	f.Add([]byte("HELLO|alice|9999|away|deadbeef"))
+	f.Add([]byte("BYE|alice|0011aabb"))
 	f.Add([]byte(""))
 
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -241,8 +256,12 @@ func FuzzDecode(f *testing.F) {
 		if err := p.Validate(); err != nil {
 			t.Fatalf("accepted %q but Validate rejects it: %v", b, err)
 		}
-		if _, err := Decode([]byte(Encode(p))); err != nil {
-			t.Fatalf("accepted %q, but Encode(%+v) does not decode: %v", b, p, err)
+		enc := Encode(p)
+		if strings.HasSuffix(enc, "|") {
+			t.Fatalf("accepted %q, but Encode ends with a separator: %q", b, enc)
+		}
+		if _, err := Decode([]byte(enc)); err != nil {
+			t.Fatalf("accepted %q, but Encode(%+v) = %q does not decode: %v", b, p, enc, err)
 		}
 	})
 }

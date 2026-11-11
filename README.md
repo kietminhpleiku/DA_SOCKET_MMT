@@ -206,8 +206,8 @@ arrive. Use a phone hotspot or a switch with the laptops on the same subnet.
 Short version (full tables in [docs/PROTOCOL.md](docs/PROTOCOL.md)):
 
 ```
-UDP  HELLO|<name>|<tcp_port>|<status>|<id>|      every 3 s
-     BYE|<name>|<id>|
+UDP  HELLO|<name>|<tcp_port>|<status>|<id>       every 3 s
+     BYE|<name>|<id>
 
 TCP  HELLO|<name>|<id>|<tcp_port>|<mode>|        first frame, mode = chat | file
      MSG|<len>|<utf-8 bytes>|

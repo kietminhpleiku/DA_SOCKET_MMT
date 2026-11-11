@@ -143,12 +143,12 @@ This section (plus `docs/PROTOCOL.md` once the repo exists) is the **only shared
 ### 4.1 UDP presence — port 9999 (owner: A)
 
 ```
-HELLO|<name>|<tcp_port>|<status>|<id>|       status = online | away
-BYE|<name>|<id>|                             sent on graceful quit
+HELLO|<name>|<tcp_port>|<status>|<id>        status = online | away
+BYE|<name>|<id>                              sent on graceful quit
 ```
 
 - Datagram ≤ 1200 bytes; parse defensively (field count, name validity, port range 1–65535).
-- `id` is our extension (the brief's example has 4 fields). Optional on receive: an id-less `HELLO` (4 fields) is accepted, as is a missing trailing `|` or trailing CR/LF; peers without an ID are keyed as `name@ip:port`, so `nc`-based tests still work.
+- `id` is our extension (the brief's example has 4 fields) and is **required**: 8 hex chars, random per process, case-insensitive. Frames with a missing or malformed id are dropped. No trailing `|`; trailing CR/LF is tolerated on receive so hand-typed `nc` frames work.
 - Peer IP is always the UDP source address, never an advertised field.
 - Presence every 3 s; peer removed after 10 s of silence; sweeper runs every 1 s.
 

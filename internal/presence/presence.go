@@ -51,7 +51,7 @@ func (p Presence) Validate() error {
 	default:
 		return errors.New("presence: unknown kind")
 	}
-	if p.ID != "" && !validID(p.ID) {
+	if !validID(p.ID) {
 		return errors.New("presence: invalid id")
 	}
 	return nil
@@ -92,30 +92,28 @@ func ValidName(s string) bool {
 	return true
 }
 
-// Encode renders p as a single UDP payload. Every field is terminated by '|',
-// including the last one, matching docs/PROTOCOL.md §1.
+// Encode renders p as a single UDP payload. The wire format is exactly
+//
+//	HELLO|<name>|<tcpPort>|<status>|<id>
+//	BYE|<name>|<id>
+//
+// with no trailing separator; the id is always present.
 func Encode(p Presence) string {
 	p.ID = strings.ToLower(p.ID)
 
 	switch p.Kind {
 	case KindHello:
-		// HELLO|<name>|<tcpPort>|<status>|<id>|
-		return fmt.Sprintf("%s|%s|%d|%s|%s|", p.Kind, p.Name, p.TCPPort, p.Status, p.ID)
+		return fmt.Sprintf("%s|%s|%d|%s|%s", p.Kind, p.Name, p.TCPPort, p.Status, p.ID)
 	case KindBye:
-		// BYE|<name>|<id>|
-		return fmt.Sprintf("%s|%s|%s|", p.Kind, p.Name, p.ID)
+		return fmt.Sprintf("%s|%s|%s", p.Kind, p.Name, p.ID)
 	}
 
 	return ""
 }
 
 func decodeHello(parts []string) (Presence, error) {
-	if len(parts) < 4 || len(parts) > 6 {
+	if len(parts) != 5 {
 		return Presence{}, fmt.Errorf("presence: invalid number of parts in HELLO: %d", len(parts))
-	}
-
-	if len(parts) == 6 && parts[5] != "" {
-		return Presence{}, errors.New("presence: HELLO kind has extra fields")
 	}
 
 	name := parts[1]
@@ -133,11 +131,8 @@ func decodeHello(parts []string) (Presence, error) {
 		return Presence{}, fmt.Errorf("presence: invalid status %q", parts[3])
 	}
 
-	id := ""
-	if len(parts) >= 5 {
-		id = strings.ToLower(parts[4])
-	}
-	if id != "" && !validID(id) {
+	id := parts[4]
+	if !validID(id) {
 		return Presence{}, errors.New("presence: invalid id")
 	}
 	id = strings.ToLower(id)
@@ -146,12 +141,8 @@ func decodeHello(parts []string) (Presence, error) {
 }
 
 func decodeBye(parts []string) (Presence, error) {
-	if len(parts) < 2 || len(parts) > 4 {
+	if len(parts) != 3 {
 		return Presence{}, fmt.Errorf("presence: invalid number of parts in BYE: %d", len(parts))
-	}
-
-	if len(parts) == 4 && parts[3] != "" {
-		return Presence{}, errors.New("presence: BYE kind has extra fields")
 	}
 
 	name := parts[1]
@@ -159,11 +150,8 @@ func decodeBye(parts []string) (Presence, error) {
 		return Presence{}, errors.New("presence: invalid name")
 	}
 
-	id := ""
-	if len(parts) >= 3 {
-		id = strings.ToLower(parts[2])
-	}
-	if id != "" && !validID(id) {
+	id := parts[2]
+	if !validID(id) {
 		return Presence{}, errors.New("presence: invalid id")
 	}
 	id = strings.ToLower(id)
