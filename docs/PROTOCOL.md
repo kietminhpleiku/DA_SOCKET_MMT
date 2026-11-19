@@ -6,8 +6,8 @@ It is implemented by `internal/presence` (UDP) and `internal/wire` (TCP).
 ## 1. UDP presence — port 9999
 
 ```
-HELLO|<name>|<tcp_port>|<status>|<id>|
-BYE|<name>|<id>|
+HELLO|<name>|<tcp_port>|<status>|<id>
+BYE|<name>|<id>
 ```
 
 | Field | Rule |
@@ -15,9 +15,12 @@ BYE|<name>|<id>|
 | `name` | 1–32 runes, no space, no `|`, no control characters |
 | `tcp_port` | 1–65535 |
 | `status` | `online` or `away` |
-| `id` | 8 hex chars, random per process; optional on receive |
+| `id` | 8 hex chars, required, random per process; case-insensitive, normalized to lowercase |
 | datagram | ≤ 1200 bytes |
 
+- Exactly the fields above, separated by `|`, with no trailing separator. Frames with a
+  missing or malformed `id` are dropped.
+- Receivers tolerate trailing CR/LF so hand-typed `nc` tests work.
 - Sent every 3 s, plus immediately on `/status` and once at startup.
 - A peer is removed after 10 s without a `HELLO`.
 - The peer IP is the UDP source address, never a payload field.
