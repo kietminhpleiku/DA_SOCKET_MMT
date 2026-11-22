@@ -1,5 +1,3 @@
-//go:build discovery_service
-
 package discovery
 
 import (
