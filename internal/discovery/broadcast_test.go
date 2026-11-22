@@ -1,5 +1,3 @@
-//go:build discovery_broadcast
-
 package discovery
 
 import (
