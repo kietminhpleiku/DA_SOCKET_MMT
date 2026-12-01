@@ -1,30 +1,25 @@
 package wire
 
-// TODO: frame sizes, timeouts and protocol errors (owner B).
 import (
 	"errors"
 	"time"
 )
 
 const (
-	//maximum length in header end with -'|'
-	MaxField = 512
-	//Max length of text
-	MaxMsg = 64 << 10
-	//Max length file name
-	MaxFileName = 100
-	//Max body file size
+	MaxField         = 512
+	MaxMsg           = 64 << 10
+	MaxFileName      = 180
+	HandshakeTimeout = 5 * time.Second
+
 	MaxFileSize int64 = 4 << 30
-	//Timeout
-	HandsakeTimeout = 3 * time.Second
 )
 
 var (
-	ErrFieldLong       = errors.New("header field too long")
-	ErrMsgTooLarge     = errors.New("message too large")
-	ErrFileTooLarge    = errors.New("file too large")
-	ErrBadFileName     = errors.New("invalid file name")
-	ErrUnknownType     = errors.New("unknown frame type")
-	ErrMalformed       = errors.New("malformed frame")
-	ErrBodyNotConsumed = errors.New("file body not fully consumed")
+	ErrFieldTooLong    = errors.New("wire: header field too long")
+	ErrMsgTooLarge     = errors.New("wire: message too large")
+	ErrFileTooLarge    = errors.New("wire: file too large")
+	ErrBadFileName     = errors.New("wire: invalid file name")
+	ErrUnknownType     = errors.New("wire: unknown frame type")
+	ErrMalformed       = errors.New("wire: malformed frame")
+	ErrBodyNotConsumed = errors.New("wire: file body not fully consumed")
 )

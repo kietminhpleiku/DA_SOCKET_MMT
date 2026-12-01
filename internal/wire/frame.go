@@ -2,12 +2,11 @@ package wire
 
 import "io"
 
-// TODO: TCP framing: Frame, Reader, Writer (owner B).
 const (
-	TypeHello string = "HELLO" // HELLO|<name>|<id>|<tcp_port>|<mode>|
-	TypeMsg   string = "MSG"   // MSG|<len>|<utf-8 bytes>|
-	TypeFile  string = "FILE"  // FILE|<filename>|<size>|<raw bytes>|
-	TypeBye   string = "BYE"   // BYE|
+	TypeHello string = "HELLO"
+	TypeMsg   string = "MSG"
+	TypeFile  string = "FILE"
+	TypeBye   string = "BYE"
 	Modechat         = "chat"
 	Modefile         = "file"
 )
