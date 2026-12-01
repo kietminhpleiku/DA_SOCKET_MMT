@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -43,8 +44,8 @@ func (e *Engine) serveInbound(nc net.Conn) {
 	if hello.ID == e.cfg.ID {
 		return
 	}
-	if hello.Mode != wire.ModeChat {
-		e.logf("chat: %s: file connections are not accepted yet", nc.RemoteAddr())
+	if hello.Mode == wire.ModeFile && e.cfg.OnFile == nil {
+		e.logf("chat: %s: file connection refused, no OnFile hook", nc.RemoteAddr())
 		return
 	}
 	if err := c.w.Hello(e.cfg.Name, e.cfg.ID, e.cfg.Port, hello.Mode); err != nil {
@@ -52,6 +53,10 @@ func (e *Engine) serveInbound(nc net.Conn) {
 	}
 
 	s := e.session(hello.ID, hello.Name, listenAddr(nc, hello.Port))
+	if hello.Mode == wire.ModeFile {
+		e.runFiles(s, c)
+		return
+	}
 	e.runChat(s, c, false)
 }
 
@@ -81,6 +86,33 @@ func (e *Engine) runChat(s *Session, c *conn, alwaysAnnounce bool) {
 			return
 		default:
 			err := fmt.Errorf("connection to %s: unexpected %s frame", s.Name, f.Type)
+			e.emit(Event{Kind: Error, Session: s, Err: err})
+			return
+		}
+	}
+}
+
+func (e *Engine) runFiles(s *Session, c *conn) {
+	for {
+		f, err := c.r.Read()
+		if err == io.EOF {
+			return
+		}
+		if err != nil {
+			e.emit(Event{Kind: Error, Session: s, Err: fmt.Errorf("file connection from %s: %w", s.Name, err)})
+			return
+		}
+		switch f.Type {
+		case wire.TypeFile:
+			err := e.cfg.OnFile(s.PeerID, s.Name, bufio.NewReader(f.Body), f.FileName, f.Size)
+			if err != nil {
+				e.emit(Event{Kind: Error, Session: s, Err: fmt.Errorf("file %q from %s: %w", f.FileName, s.Name, err)})
+				return
+			}
+		case wire.TypeBye:
+			return
+		default:
+			err := fmt.Errorf("file connection from %s: unexpected %s frame", s.Name, f.Type)
 			e.emit(Event{Kind: Error, Session: s, Err: err})
 			return
 		}
