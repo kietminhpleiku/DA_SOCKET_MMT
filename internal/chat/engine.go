@@ -97,6 +97,69 @@ func (e *Engine) Session(peerID string) *Session {
 	return e.sessions[strings.ToLower(peerID)]
 }
 
+func (e *Engine) ConnectAsync(peerID, name, addr string) {
+	peerID = strings.ToLower(peerID)
+	s := e.session(peerID, name, addr)
+	e.spawn(func() {
+		if s.Connected() {
+			e.emit(Event{Kind: Connected, Session: s})
+			return
+		}
+
+		nc, err := net.DialTimeout("tcp", addr, dialTimeout)
+		if err != nil {
+			e.emit(Event{Kind: Error, Session: s, Err: fmt.Errorf("cannot reach %s: %w", s.Name, err)})
+			return
+		}
+		c := newConn(nc, true)
+		if !e.track(c) {
+			return
+		}
+		defer e.untrack(c)
+
+		if err := e.dialHandshake(c, peerID); err != nil {
+			e.emit(Event{Kind: Error, Session: s, Err: fmt.Errorf("cannot reach %s: %w", s.Name, err)})
+			return
+		}
+		e.runChat(s, c, true)
+	})
+}
+
+func (e *Engine) dialHandshake(c *conn, peerID string) error {
+	if err := c.w.Hello(e.cfg.Name, e.cfg.ID, e.cfg.Port, wire.ModeChat); err != nil {
+		return err
+	}
+	hello, err := c.readHello()
+	if err != nil {
+		return err
+	}
+	if hello.ID != peerID {
+		return fmt.Errorf("%s is not peer %s", c.RemoteAddr(), peerID)
+	}
+	if hello.Mode != wire.ModeChat {
+		return fmt.Errorf("peer answered in %s mode", hello.Mode)
+	}
+	return nil
+}
+
+func (e *Engine) Send(s *Session, text string) error {
+	if s == nil {
+		return ErrNotConnected
+	}
+	c := s.pick()
+	if c == nil {
+		return ErrNotConnected
+	}
+	err := c.w.Msg(text)
+	if err == wire.ErrMsgTooLarge || err == wire.ErrMalformed {
+		return err
+	}
+	if err != nil {
+		c.Close()
+	}
+	return err
+}
+
 func (e *Engine) Close() error {
 	e.closeOnce.Do(func() {
 		e.mu.Lock()
