@@ -25,11 +25,14 @@ NewWriter(io.Writer) *Writer
 (*Writer).Msg(string) error
 (*Writer).File(name string, size int64, src io.Reader, progress func(done, total int64)) error
 (*Writer).Bye() error
+// Frame.Body (FILE only): io.Reader yielding exactly Size bytes; must be drained
+// before the next Read, else Read returns ErrBodyNotConsumed.
 
 // chat — owner B
 New(Config, logf func(string, ...any)) (*Engine, error)
 (*Engine).ConnectAsync(peerID, name, addr string)
 (*Engine).Send(*Session, string) error
+(*Engine).Session(peerID string) *Session // nil if unknown; Event.Session is also set
 (*Engine).Events() <-chan Event
 (*Engine).Close() error
 // Config also carries the seam C implements:
