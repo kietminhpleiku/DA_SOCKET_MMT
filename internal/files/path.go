@@ -1,7 +1,9 @@
 package files
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,10 @@ import (
 
 	"github.com/kietminhpleiku/DA_SOCKET_MMT/internal/wire"
 )
+
+// maxDestAttempts bounds the "name (n)" search so a full directory or a broken
+// path cannot spin forever.
+const maxDestAttempts = 100000
 
 func SanitizeFileName(name string) (string, error) {
 	name = strings.TrimSpace(name)
@@ -33,6 +39,11 @@ func SanitizeFileName(name string) (string, error) {
 	return clean, nil
 }
 
+// ResolveDestPath returns the first free destination path for name in dir. It
+// is a read-only probe kept for callers that want a name before writing;
+// Receive publishes with an atomic no-clobber claim instead, so a path from here
+// may still be taken by the time it is written. Lookup errors other than plain
+// absence are returned, and a symlink counts as an occupied slot.
 func ResolveDestPath(dir, name string) (string, error) {
 	clean, err := SanitizeFileName(name)
 	if err != nil {
@@ -42,9 +53,24 @@ func ResolveDestPath(dir, name string) (string, error) {
 		dir = "downloads"
 	}
 
-	candidate := filepath.Join(dir, clean)
-	if _, err := os.Stat(candidate); os.IsNotExist(err) {
-		return candidate, nil
+	for i := 0; i < maxDestAttempts; i++ {
+		candidate := destCandidate(dir, clean, i)
+		occupied, err := slotOccupied(candidate)
+		if err != nil {
+			return "", err
+		}
+		if !occupied {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("files: no free destination name for %q in %q", clean, dir)
+}
+
+// destCandidate builds the attempt-th destination name: the plain name first,
+// then "name (1)", "name (2)", and so on before the extension.
+func destCandidate(dir, clean string, attempt int) string {
+	if attempt == 0 {
+		return filepath.Join(dir, clean)
 	}
 
 	ext := filepath.Ext(clean)
@@ -53,13 +79,22 @@ func ResolveDestPath(dir, name string) (string, error) {
 		base = clean
 		ext = ""
 	}
+	return filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, attempt, ext))
+}
 
-	for i := 1; ; i++ {
-		alt := fmt.Sprintf("%s (%d)%s", base, i, ext)
-		candidate = filepath.Join(dir, alt)
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
-			return candidate, nil
-		}
+// slotOccupied reports whether a basename slot is taken. Lstat deliberately
+// does not follow symlinks: a symlink occupies the name even when its target is
+// missing, and a later publish must not replace the link itself. Errors other
+// than plain absence are reported instead of being read as a free slot.
+func slotOccupied(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("files: inspect destination %q: %w", path, err)
 	}
 }
 

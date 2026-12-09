@@ -1,9 +1,9 @@
 package app
 
 import (
+	"context"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/kietminhpleiku/DA_SOCKET_MMT/internal/discovery"
 	"github.com/kietminhpleiku/DA_SOCKET_MMT/internal/files"
@@ -58,9 +58,9 @@ func (a *App) cmdList() {
 	for i, p := range peers {
 		unread := a.state.UnreadCount(p.ID)
 		if unread > 0 {
-			a.ui.Printf("%d. %s (%s:%d) %s [%d unread]", i+1, p.Name, p.IP, p.TCPPort, p.Status, unread)
+			a.ui.Printf("%d. %s (%s:%d) %s [%d unread]", i+1, sanitizeLine(p.Name), p.IP, p.TCPPort, sanitizeLine(string(p.Status)), unread)
 		} else {
-			a.ui.Printf("%d. %s (%s:%d) %s", i+1, p.Name, p.IP, p.TCPPort, p.Status)
+			a.ui.Printf("%d. %s (%s:%d) %s", i+1, sanitizeLine(p.Name), p.IP, p.TCPPort, sanitizeLine(string(p.Status)))
 		}
 	}
 }
@@ -78,29 +78,29 @@ func (a *App) cmdChat(target string) {
 
 	a.state.EnsurePeer(peerID, name, addr)
 	a.state.SetPartner(&Partner{PeerID: peerID, Name: name, Addr: addr})
-	a.ui.SetPrompt("[" + name + "]> ")
+	a.ui.SetPrompt("[" + sanitizeLine(name) + "]> ")
 
 	unread := a.state.DrainUnread(peerID)
 	sess := a.engine.Session(peerID)
 	if sess != nil && sess.Connected() {
 		if len(unread) > 0 {
-			a.ui.Printf("[*] Switched to %s (%d unread):", name, len(unread))
+			a.ui.Printf("[*] Switched to %s (%d unread):", sanitizeLine(name), len(unread))
 			for _, m := range unread {
-				a.ui.Printf("[%s] %s", m.Sender, m.Text)
+				a.ui.Printf("%s", chatLine(m.Sender, m.Text))
 			}
 		} else {
-			a.ui.Printf("[*] Switched to %s (%s)", name, addr)
+			a.ui.Printf("[*] Switched to %s (%s)", sanitizeLine(name), addr)
 		}
 		return
 	}
 
 	if len(unread) > 0 {
-		a.ui.Printf("[*] Unread messages from %s (%d):", name, len(unread))
+		a.ui.Printf("[*] Unread messages from %s (%d):", sanitizeLine(name), len(unread))
 		for _, m := range unread {
-			a.ui.Printf("[%s] %s", m.Sender, m.Text)
+			a.ui.Printf("%s", chatLine(m.Sender, m.Text))
 		}
 	}
-	a.ui.Printf("[*] Connecting to %s (%s)...", name, addr)
+	a.ui.Printf("[*] Connecting to %s (%s)...", sanitizeLine(name), addr)
 	a.engine.ConnectAsync(peerID, name, addr)
 }
 
@@ -161,17 +161,14 @@ func (a *App) sendChatMessage(text string) {
 
 	sess := a.engine.Session(partner.PeerID)
 	if sess == nil || !sess.Connected() {
-		a.ui.Printf("[!] Not connected to %s. Use /chat %s to reconnect.", partner.Name, partner.Name)
+		a.ui.Printf("[!] Not connected to %s. Use /chat %s to reconnect.", sanitizeLine(partner.Name), sanitizeLine(partner.Name))
 		return
 	}
 
-	if err := a.engine.Send(sess, text); err != nil {
-		a.ui.Printf("[!] Failed to send message to %s: %v", partner.Name, err)
-		return
+	req := sendRequest{Partner: *partner, Session: sess, Text: text}
+	if a.sends == nil || !a.sends.enqueue(req) {
+		a.ui.Printf("[!] Send queue is full; message to %s was not sent.", sanitizeLine(partner.Name))
 	}
-
-	a.state.RecordOutgoing(partner.PeerID, partner.Name, partner.Addr, a.cfg.Name, text, time.Now())
-	a.ui.Printf("[%s] %s", a.cfg.Name, text)
 }
 
 func (a *App) cmdSend(rawPath string) {
@@ -202,7 +199,20 @@ func (a *App) cmdSend(rawPath string) {
 		PeerID:   partner.PeerID,
 		PeerName: partner.Name,
 	}
-	files.SendAsync(fcfg, addr, path, a.ui.Printf)
+
+	send := func(ctx context.Context) {
+		// Send reports its own progress and failure through the UI; the returned
+		// error is only for a caller that tracks the transfer.
+		_ = files.Send(ctx, fcfg, addr, path, a.ui.Printf)
+	}
+	if a.transfers == nil {
+		// Defensive only; Run always installs a tracker.
+		files.SendAsync(fcfg, addr, path, a.ui.Printf)
+		return
+	}
+	if !a.transfers.start(send) {
+		a.ui.Printf("[!] Cannot send file: the app is shutting down.")
+	}
 }
 
 func (a *App) cmdLeave() {
@@ -213,7 +223,7 @@ func (a *App) cmdLeave() {
 	}
 	a.state.SetPartner(nil)
 	a.ui.SetPrompt("> ")
-	a.ui.Printf("[*] Left chat with %s.", partner.Name)
+	a.ui.Printf("[*] Left chat with %s.", sanitizeLine(partner.Name))
 }
 
 func (a *App) cmdStatus(raw string) {
@@ -226,14 +236,18 @@ func (a *App) cmdStatus(raw string) {
 	a.ui.Printf("[*] Status set to %s.", status)
 }
 
+// helpText is deliberately multiline: the command help is trusted local text,
+// so it is printed without the single-line message sanitizer.
+const helpText = "Available commands:\n" +
+	"  /list                  Show online users\n" +
+	"  /chat <name|number>    Open chat with an online user\n" +
+	"  <text>                 Send a message to the current chat partner\n" +
+	"  /send <file>           Send a file to the current chat partner\n" +
+	"  /leave                 Leave the current chat\n" +
+	"  /status <online|away>  Change your presence status\n" +
+	"  /help                  Show this help message\n" +
+	"  /quit                  Exit the application"
+
 func (a *App) cmdHelp() {
-	a.ui.Printf("Available commands:\n" +
-		"  /list                  Show online users\n" +
-		"  /chat <name|number>    Open chat with an online user\n" +
-		"  <text>                 Send a message to the current chat partner\n" +
-		"  /send <file>           Send a file to the current chat partner\n" +
-		"  /leave                 Leave the current chat\n" +
-		"  /status <online|away>  Change your presence status\n" +
-		"  /help                  Show this help message\n" +
-		"  /quit                  Exit the application")
+	a.ui.Printf("%s", helpText)
 }

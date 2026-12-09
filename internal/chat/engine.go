@@ -126,7 +126,7 @@ func (e *Engine) ConnectAsync(peerID, name, addr string) {
 }
 
 func (e *Engine) dialHandshake(c *conn, peerID string) error {
-	if err := c.w.Hello(e.cfg.Name, e.cfg.ID, e.cfg.Port, wire.ModeChat); err != nil {
+	if err := c.writeHello(e.cfg.Name, e.cfg.ID, e.cfg.Port, wire.ModeChat); err != nil {
 		return err
 	}
 	hello, err := c.readHello()
@@ -150,7 +150,7 @@ func (e *Engine) Send(s *Session, text string) error {
 	if c == nil {
 		return ErrNotConnected
 	}
-	err := c.w.Msg(text)
+	err := c.writeMsg(text)
 	if err == wire.ErrMsgTooLarge || err == wire.ErrMalformed {
 		return err
 	}

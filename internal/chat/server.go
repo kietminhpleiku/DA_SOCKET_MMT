@@ -48,7 +48,7 @@ func (e *Engine) serveInbound(nc net.Conn) {
 		e.logf("chat: %s: file connection refused, no OnFile hook", nc.RemoteAddr())
 		return
 	}
-	if err := c.w.Hello(e.cfg.Name, e.cfg.ID, e.cfg.Port, hello.Mode); err != nil {
+	if err := c.writeHello(e.cfg.Name, e.cfg.ID, e.cfg.Port, hello.Mode); err != nil {
 		return
 	}
 
@@ -94,6 +94,10 @@ func (e *Engine) runChat(s *Session, c *conn, alwaysAnnounce bool) {
 
 func (e *Engine) runFiles(s *Session, c *conn) {
 	for {
+		if err := c.armFileRead(); err != nil {
+			e.emit(Event{Kind: Error, Session: s, Err: fmt.Errorf("file connection from %s: %w", s.Name, err)})
+			return
+		}
 		f, err := c.r.Read()
 		if err == io.EOF {
 			return
@@ -104,7 +108,7 @@ func (e *Engine) runFiles(s *Session, c *conn) {
 		}
 		switch f.Type {
 		case wire.TypeFile:
-			err := e.cfg.OnFile(s.PeerID, s.Name, bufio.NewReader(f.Body), f.FileName, f.Size)
+			err := e.cfg.OnFile(s.PeerID, s.Name, bufio.NewReader(c.boundBody(f.Body)), f.FileName, f.Size)
 			if err != nil {
 				e.emit(Event{Kind: Error, Session: s, Err: fmt.Errorf("file %q from %s: %w", f.FileName, s.Name, err)})
 				return
