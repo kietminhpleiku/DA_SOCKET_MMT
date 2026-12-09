@@ -1,8 +1,10 @@
 package discovery
 
 import (
+	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -436,4 +438,208 @@ func TestServiceSetStatusBroadcastsImmediately(t *testing.T) {
 		peer, ok := tablePeer(bob.Table(), testIDAlice)
 		return ok && peer.Status == presence.StatusOnline
 	})
+}
+
+func TestNextReadBackoff(t *testing.T) {
+	if got := nextReadBackoff(0); got != readBackoffMin {
+		t.Fatalf("nextReadBackoff(0) = %s, want %s", got, readBackoffMin)
+	}
+	if got := nextReadBackoff(readBackoffMin); got != 2*readBackoffMin {
+		t.Fatalf("nextReadBackoff(min) = %s, want %s", got, 2*readBackoffMin)
+	}
+	if got := nextReadBackoff(readBackoffMax); got != readBackoffMax {
+		t.Fatalf("nextReadBackoff(max) = %s, want %s", got, readBackoffMax)
+	}
+	if got := nextReadBackoff(readBackoffMax / 2); got != readBackoffMax {
+		t.Fatalf("nextReadBackoff(max/2) = %s, want %s", got, readBackoffMax)
+	}
+	// The streak must keep doubling until it is capped, never exceed the cap.
+	backoff := nextReadBackoff(0)
+	for i := 0; i < 20; i++ {
+		next := nextReadBackoff(backoff)
+		if next < backoff || next > readBackoffMax {
+			t.Fatalf("backoff went from %s to %s, want a monotonic value <= %s", backoff, next, readBackoffMax)
+		}
+		backoff = next
+	}
+	if backoff != readBackoffMax {
+		t.Fatalf("backoff settled at %s, want %s", backoff, readBackoffMax)
+	}
+}
+
+func TestNoteReadErrorLogsOncePerStreak(t *testing.T) {
+	var logged []error
+	old := readErrorLog
+	readErrorLog = func(_ string, args ...any) {
+		if len(args) == 1 {
+			err, _ := args[0].(error)
+			logged = append(logged, err)
+		}
+	}
+	t.Cleanup(func() { readErrorLog = old })
+
+	service := &Service{}
+	sentinel := errors.New("boom")
+
+	backoff := service.noteReadError(sentinel, 0)
+	if backoff != readBackoffMin {
+		t.Fatalf("first backoff = %s, want %s", backoff, readBackoffMin)
+	}
+	if len(logged) != 1 {
+		t.Fatalf("logged %d errors after the first failure, want 1", len(logged))
+	}
+
+	for i := 0; i < 5; i++ {
+		backoff = service.noteReadError(sentinel, backoff)
+	}
+	if len(logged) != 1 {
+		t.Fatalf("logged %d errors during one streak, want 1", len(logged))
+	}
+	if backoff <= readBackoffMin {
+		t.Fatalf("backoff = %s, want it to grow past %s", backoff, readBackoffMin)
+	}
+
+	// A successful read resets the streak: the next error is logged again.
+	backoff = service.noteReadError(sentinel, 0)
+	if len(logged) != 2 {
+		t.Fatalf("logged %d errors after a new streak, want 2", len(logged))
+	}
+	if backoff != readBackoffMin {
+		t.Fatalf("new streak backoff = %s, want %s", backoff, readBackoffMin)
+	}
+}
+
+// An oversized datagram is truncated on Unix and rejected with WSAEMSGSIZE on
+// Windows. Either way the loop must keep reading, so a valid HELLO that follows
+// still reaches the table.
+func TestServiceSurvivesOversizeDatagram(t *testing.T) {
+	withTimings(t, time.Hour, time.Hour, time.Hour)
+	port := freeUDPPort(t)
+	service := startTestService(t, testConfig("alice", testIDAlice, 5000, port))
+
+	sendDatagram(t, port, "HELLO|"+strings.Repeat("x", 3000)+"|5001|online|"+testIDBob)
+	sendDatagram(t, port, strings.Repeat("A", 4096))
+	sendDatagram(t, port, "HELLO|bob|5001|online|"+testIDBob)
+
+	event := waitEvent(t, service.Events(), 2*time.Second, func(event Event) bool {
+		return event.Kind == PeerOnline && event.Peer.ID == testIDBob
+	})
+	if event.Peer.Name != "bob" {
+		t.Fatalf("peer = %+v, want bob", event.Peer)
+	}
+}
+
+// A burst of junk must not stop the loop, starve it, or make it spin: the next
+// valid HELLO is still handled and Close stays prompt.
+func TestServiceSurvivesGarbageFlood(t *testing.T) {
+	withTimings(t, time.Hour, time.Hour, time.Hour)
+	port := freeUDPPort(t)
+	service := startTestService(t, testConfig("alice", testIDAlice, 5000, port))
+
+	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatalf("dial discovery port %d: %v", port, err)
+	}
+	for i := 0; i < 200; i++ {
+		if _, err := conn.Write([]byte("garbage payload without any separator")); err != nil {
+			conn.Close()
+			t.Fatalf("write garbage datagram %d: %v", i, err)
+		}
+	}
+	conn.Close()
+
+	sendDatagram(t, port, "HELLO|bob|5001|online|"+testIDBob)
+	waitEvent(t, service.Events(), 2*time.Second, func(event Event) bool {
+		return event.Kind == PeerOnline && event.Peer.ID == testIDBob
+	})
+
+	start := time.Now()
+	if err := service.Close(); err != nil {
+		t.Fatalf("Close(): %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Close took %s, want it prompt", elapsed)
+	}
+	requireEventsClosed(t, service.Events())
+}
+
+// A recoverable read error (anything but net.ErrClosed) must not stop the
+// listener. The first read is a synthetic error; the retry delegates to the
+// real socket, so a valid HELLO that follows must still produce PeerOnline.
+// Returning on any error makes this test time out.
+func TestServiceRetriesAfterTransientReadError(t *testing.T) {
+	withTimings(t, time.Hour, time.Hour, time.Hour)
+	port := freeUDPPort(t)
+	cfg := testConfig("alice", testIDAlice, 5000, port)
+
+	var injected atomic.Bool
+	injectedErr := errors.New("injected transient read error")
+	cfg.readFrom = func(conn *net.UDPConn, b []byte) (int, *net.UDPAddr, error) {
+		if injected.CompareAndSwap(false, true) {
+			return 0, nil, injectedErr
+		}
+		return conn.ReadFromUDP(b)
+	}
+	service := startTestService(t, cfg)
+
+	sendDatagram(t, port, "HELLO|bob|5001|online|"+testIDBob)
+
+	event := waitEvent(t, service.Events(), 2*time.Second, func(event Event) bool {
+		return event.Kind == PeerOnline && event.Peer.ID == testIDBob
+	})
+	if event.Peer.Name != "bob" {
+		t.Fatalf("peer = %+v, want bob", event.Peer)
+	}
+	if !injected.Load() {
+		t.Fatal("the synthetic read error was never injected")
+	}
+}
+
+// A read error that never clears must be retried with a bounded backoff, not a
+// hot loop, and Close must win a pending pause immediately instead of waiting
+// it out. The injected read never returns net.ErrClosed, so only the done
+// select can end the loop.
+func TestServiceBacksOffOnPersistentReadError(t *testing.T) {
+	withTimings(t, time.Hour, time.Hour, time.Hour)
+	port := freeUDPPort(t)
+	cfg := testConfig("alice", testIDAlice, 5000, port)
+
+	var reads atomic.Int64
+	cfg.readFrom = func(*net.UDPConn, []byte) (int, *net.UDPAddr, error) {
+		reads.Add(1)
+		return 0, nil, errors.New("injected persistent read error")
+	}
+
+	oldLog := readErrorLog
+	readErrorLog = func(string, ...any) {}
+	t.Cleanup(func() { readErrorLog = oldLog })
+
+	service := startTestService(t, cfg)
+
+	// Four attempts require the doubling pause (5+10+20 ms): the loop survived
+	// the error and retried. Returning on the first error stays at one read.
+	eventually(t, 2*time.Second, "four read attempts", func() bool {
+		return reads.Load() >= 4
+	})
+
+	before := reads.Load()
+	time.Sleep(100 * time.Millisecond)
+	if delta := reads.Load() - before; delta > 20 {
+		t.Fatalf("%d reads in 100 ms after backoff, want a bounded number", delta)
+	}
+
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- service.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Close(): %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not return within 1s while a read backoff was pending")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("Close took %s, want it prompt", elapsed)
+	}
 }

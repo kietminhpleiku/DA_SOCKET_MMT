@@ -2,7 +2,9 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"net"
 	"strings"
 	"sync"
@@ -18,7 +20,16 @@ type Config struct {
 	TCPPort   int
 	UDPPort   int
 	Broadcast string
+
+	// readFrom is an unexported test seam. When nil, the listener calls
+	// (*net.UDPConn).ReadFromUDP. Tests set it to inject a synthetic
+	// recoverable read error, which a real UDP socket cannot produce on every
+	// platform (Unix truncates oversized datagrams instead of erroring).
+	readFrom readFromFunc
 }
+
+// readFromFunc matches (*net.UDPConn).ReadFromUDP.
+type readFromFunc func(*net.UDPConn, []byte) (int, *net.UDPAddr, error)
 
 type EventKind int
 
@@ -40,11 +51,36 @@ var (
 	peerTimeout   = 10 * time.Second
 )
 
+// readErrorLog reports recoverable datagram read errors. It is a variable so
+// tests can capture the calls instead of writing to the process log.
+var readErrorLog = log.Printf
+
+const (
+	// A read error is usually one bad datagram (Windows reports WSAEMSGSIZE
+	// for datagrams that do not fit the buffer). Pause before retrying so a
+	// persistent error cannot spin the CPU, and back off while it lasts.
+	readBackoffMin = 5 * time.Millisecond
+	readBackoffMax = time.Second
+)
+
+// nextReadBackoff doubles cur until it reaches readBackoffMax. A zero cur
+// starts a new error streak at readBackoffMin.
+func nextReadBackoff(cur time.Duration) time.Duration {
+	if cur <= 0 {
+		return readBackoffMin
+	}
+	if next := cur * 2; next < readBackoffMax {
+		return next
+	}
+	return readBackoffMax
+}
+
 type Service struct {
-	cfg    Config
-	conn   *net.UDPConn
-	table  *Table
-	events chan Event
+	cfg      Config
+	conn     *net.UDPConn
+	table    *Table
+	events   chan Event
+	readFrom readFromFunc
 
 	done chan struct{}
 	wg   sync.WaitGroup
@@ -69,13 +105,14 @@ func Start(cfg Config) (*Service, error) {
 	}
 
 	s := &Service{
-		cfg:    cfg,
-		conn:   conn,
-		table:  new(Table),
-		events: make(chan Event, 64),
-		done:   make(chan struct{}),
-		status: presence.StatusOnline,
-		wake:   make(chan struct{}, 1),
+		cfg:      cfg,
+		conn:     conn,
+		table:    new(Table),
+		events:   make(chan Event, 64),
+		readFrom: cfg.readFrom,
+		done:     make(chan struct{}),
+		status:   presence.StatusOnline,
+		wake:     make(chan struct{}, 1),
 	}
 
 	s.sendHello() // one immediately, before the first tick
@@ -204,17 +241,60 @@ func (s *Service) listenLoop() {
 	defer s.wg.Done()
 
 	buf := make([]byte, 2048)
+	var backoff time.Duration
 	for {
-		n, addr, err := s.conn.ReadFromUDP(buf)
+		n, addr, err := s.readDatagram(buf)
 		if err != nil {
-			return // socket closed, or a fatal read error
+			// Only a closed socket ends the loop. A single unreadable datagram
+			// (for example one larger than buf, which Windows reports as
+			// WSAEMSGSIZE instead of truncating) must not stop discovery.
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			backoff = s.noteReadError(err, backoff)
+			if !s.pause(backoff) {
+				return
+			}
+			continue
 		}
+		backoff = 0
 
 		p, err := presence.Decode(buf[:n])
 		if err != nil || p.ID == s.cfg.ID {
 			continue // malformed, or our own broadcast
 		}
 		s.handle(p, addr.IP.String())
+	}
+}
+
+// readDatagram is the single read entry point of listenLoop. Production uses
+// (*net.UDPConn).ReadFromUDP; tests inject a synthetic error through readFrom.
+func (s *Service) readDatagram(b []byte) (int, *net.UDPAddr, error) {
+	if s.readFrom != nil {
+		return s.readFrom(s.conn, b)
+	}
+	return s.conn.ReadFromUDP(b)
+}
+
+// noteReadError logs the first error of a streak and returns the pause to take
+// before the next read, so a lasting error backs off instead of spinning.
+func (s *Service) noteReadError(err error, backoff time.Duration) time.Duration {
+	if backoff <= 0 {
+		readErrorLog("discovery: udp read: %v", err)
+	}
+	return nextReadBackoff(backoff)
+}
+
+// pause waits for d and reports whether the wait finished. It returns false as
+// soon as the service starts closing, so Close never waits out a backoff.
+func (s *Service) pause(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-s.done:
+		return false
 	}
 }
 
