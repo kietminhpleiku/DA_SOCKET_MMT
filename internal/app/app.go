@@ -15,7 +15,7 @@ import (
 type Config struct {
 	Name      string
 	ID        string
-	TCPPort   int // 0 = not chosen: listen on the first free port from 5000
+	TCPPort   int
 	UDPPort   int
 	Downloads string
 	Broadcast string
@@ -53,7 +53,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	state := NewState()
 
-	chatCfg := chat.Config{
+	engine, err := chat.New(chat.Config{
 		Name: cfg.Name,
 		ID:   cfg.ID,
 		Port: cfg.TCPPort,
@@ -77,20 +77,7 @@ func Run(ctx context.Context, cfg Config) error {
 			ui.Printf("[*] Saved %s from %s -> %s (100%% Done.)", name, peerName, savedPath)
 			return nil
 		},
-	}
-
-	// TCPPort 0 means "not chosen": listen on the first free port from 5000
-	// so instances sharing a host do not have to pick ports by hand. An
-	// explicit port that is taken still fails loudly.
-	var (
-		engine *chat.Engine
-		err    error
-	)
-	if cfg.TCPPort == 0 {
-		engine, cfg.TCPPort, err = startEngine(chatCfg, ui.Printf, autoPortStart, autoPortTries)
-	} else {
-		engine, err = chat.New(chatCfg, ui.Printf)
-	}
+	}, ui.Printf)
 	if err != nil {
 		return err
 	}
@@ -207,25 +194,16 @@ func (a *App) runLoop(ctx context.Context, lines <-chan string, discEvents <-cha
 	}
 }
 
-// handleDiscoveryEvent prints one notice per status transition: "is now
-// online", "is now away", "is now offline". Updates that do not change the
-// peer's status (name or port edits, repeated same-value announcements) stay
-// silent.
 func (a *App) handleDiscoveryEvent(ev discovery.Event) {
 	switch ev.Kind {
 	case discovery.PeerOnline:
 		a.state.EnsurePeer(ev.Peer.ID, ev.Peer.Name, ev.Peer.Addr())
-		a.state.SetPeerStatus(ev.Peer.ID, string(ev.Peer.Status))
-		a.ui.Printf("[*] %s is now %s", sanitizeLine(ev.Peer.Name), sanitizeLine(string(ev.Peer.Status)))
+		a.ui.Printf("[*] %s (%s:%d) is online", sanitizeLine(ev.Peer.Name), ev.Peer.IP, ev.Peer.TCPPort)
 	case discovery.PeerUpdated:
 		a.state.EnsurePeer(ev.Peer.ID, ev.Peer.Name, ev.Peer.Addr())
-		if a.state.SetPeerStatus(ev.Peer.ID, string(ev.Peer.Status)) {
-			a.ui.Printf("[*] %s is now %s", sanitizeLine(ev.Peer.Name), sanitizeLine(string(ev.Peer.Status)))
-		}
+		a.ui.Printf("[*] %s is now %s", sanitizeLine(ev.Peer.Name), sanitizeLine(string(ev.Peer.Status)))
 	case discovery.PeerOffline:
-		// Clear the recorded status so a later HELLO counts as a transition.
-		a.state.SetPeerStatus(ev.Peer.ID, "")
-		a.ui.Printf("[*] %s is now offline", sanitizeLine(ev.Peer.Name))
+		a.ui.Printf("[*] %s went offline", sanitizeLine(ev.Peer.Name))
 	}
 }
 

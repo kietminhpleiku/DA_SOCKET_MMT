@@ -23,14 +23,6 @@ func (f *fakeLoopUI) Printf(format string, args ...any) {
 
 func (f *fakeLoopUI) SetPrompt(string) {}
 
-// lines returns a copy of everything printed so far.
-func (f *fakeLoopUI) lines(t *testing.T) []string {
-	t.Helper()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.out...)
-}
-
 func newLoopTestApp(t *testing.T, send func(*chat.Session, string) error) (*App, *fakeLoopUI) {
 	t.Helper()
 	ui := &fakeLoopUI{}
