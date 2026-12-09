@@ -92,7 +92,7 @@ bin\chat.exe --name Lan
 | Flag | Default | Meaning |
 |---|---|---|
 | `--name` | *(required)* | Display name. No spaces, max 32 characters, must be unique on the LAN. |
-| `--port` | `5000` | TCP port this instance listens on. Must differ when several instances share a host. |
+| `--port` | `5000` | TCP port this instance listens on. Omitted (or `0`): the first free port from 5000 upward, so several instances on one host work without passing ports. An explicit port that is taken still fails. |
 | `--udp` | `9999` | UDP discovery port. **Must be identical on every peer.** |
 | `--downloads` | `downloads` | Directory where received files are written (created if missing). |
 | `--broadcast` | *(auto)* | Override the broadcast target, e.g. `192.168.1.255:9999`. Debugging only. |

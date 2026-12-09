@@ -15,7 +15,7 @@ import (
 type Config struct {
 	Name      string
 	ID        string
-	TCPPort   int
+	TCPPort   int // 0 = not chosen: listen on the first free port from 5000
 	UDPPort   int
 	Downloads string
 	Broadcast string
@@ -53,7 +53,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	state := NewState()
 
-	engine, err := chat.New(chat.Config{
+	chatCfg := chat.Config{
 		Name: cfg.Name,
 		ID:   cfg.ID,
 		Port: cfg.TCPPort,
@@ -77,7 +77,20 @@ func Run(ctx context.Context, cfg Config) error {
 			ui.Printf("[*] Saved %s from %s -> %s (100%% Done.)", name, peerName, savedPath)
 			return nil
 		},
-	}, ui.Printf)
+	}
+
+	// TCPPort 0 means "not chosen": listen on the first free port from 5000
+	// so instances sharing a host do not have to pick ports by hand. An
+	// explicit port that is taken still fails loudly.
+	var (
+		engine *chat.Engine
+		err    error
+	)
+	if cfg.TCPPort == 0 {
+		engine, cfg.TCPPort, err = startEngine(chatCfg, ui.Printf, autoPortStart, autoPortTries)
+	} else {
+		engine, err = chat.New(chatCfg, ui.Printf)
+	}
 	if err != nil {
 		return err
 	}
