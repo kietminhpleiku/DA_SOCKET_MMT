@@ -2,4 +2,8 @@
 
 package tui
 
-// TODO: plain (non-TTY) fallback.
+import "os"
+
+func enableRawMode(_ *os.File) (func(), bool) {
+	return nil, false
+}
