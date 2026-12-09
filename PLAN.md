@@ -157,7 +157,7 @@ BYE|<name>|<id>                              sent on graceful quit
 ```
 HELLO|<name>|<id>|<tcp_port>|<mode>|     first frame, both directions; mode = chat | file
 MSG|<len>|<utf-8 bytes>|                  len = byte length, not rune count
-FILE|<filename>|<size>|<raw bytes>|       exactly <size> bytes follow, no delimiter
+FILE|<filename>|<size>|<raw bytes>|       exactly <size> bytes follow, then the closing bar
 BYE|
 ```
 
@@ -177,9 +177,14 @@ Receiver loops until it has read exactly `<len>` / `<size>` bytes (`io.CopyN` / 
 ### 4.3 Connection lifecycle
 
 ```
-dial → HELLO → (chat frames | FILE frames) → BYE → close
-EOF/timeout → remove conn from session → notify user, keep session/history
+dial → HELLO → HELLO reply → (MSG)* → BYE → close                    mode=chat
+dial → HELLO → HELLO reply → FILE|<name>|<size>|<bytes>| → BYE → close  mode=file
+EOF / timeout → drop connection, keep session and history, print a local notice
 ```
+
+Both sides send `HELLO` first: the dialler sends its own, then the acceptor
+replies with its own on the same connection, echoing the requested `mode`
+(`chat` or `file`). Anything other than `HELLO` first closes the connection.
 
 ---
 
@@ -459,7 +464,7 @@ Effort estimate: A ≈ 22 h, B ≈ 24 h, C ≈ 26 h, plus ~6 h shared integratio
 
 | Layer | Tests |
 |---|---|
-| `presence` (A) | encode/decode round-trip; field count and port range; malformed datagram rejected; name validation; missing-ID fallback |
+| `presence` (A) | encode/decode round-trip; field count and port range; malformed datagram rejected; name validation; missing/malformed id rejected |
 | `wire` (B) | round-trip every frame type; UTF-8 length vs rune count; `iotest.OneByteReader` (framing under partial reads); truncated header/body; oversized field/message; file-name sanitization; empty file |
 | `discovery` | upsert/idempotence; sweep at 9.9 s vs 10.1 s; snapshot ordering; self-ignore; invalid datagram ignored; two services on one port discover each other (broadcast loopback, skip if the sandbox blocks broadcast) |
 | `chat` (B) | session routing (current vs unread vs history); conn selection (chat vs fileOnly); two engines exchange messages over loopback; handshake timeout; file hook invoked with the exact body bytes |

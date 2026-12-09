@@ -209,14 +209,17 @@ Short version (full tables in [docs/PROTOCOL.md](docs/PROTOCOL.md)):
 UDP  HELLO|<name>|<tcp_port>|<status>|<id>       every 3 s
      BYE|<name>|<id>
 
-TCP  HELLO|<name>|<id>|<tcp_port>|<mode>|        first frame, mode = chat | file
+TCP  HELLO|<name>|<id>|<tcp_port>|<mode>|        first frame both ways: dialler, then acceptor
      MSG|<len>|<utf-8 bytes>|
-     FILE|<filename>|<size>|<raw bytes>|         exactly <size> bytes follow
+     FILE|<filename>|<size>|<raw bytes>|         exactly <size> bytes, then the closing bar
      BYE|
 ```
 
 Every length is a **byte** count, and every receiver loops until it has read exactly that many
-bytes. Limits: 512 B per header field, 64 KiB per message, 180 B per filename, 4 GiB per file.
+bytes. `mode` is `chat` (MSG frames both ways) or `file` (one FILE frame per connection, then
+BYE). Limits: 512 B per header field, 64 KiB per message, 180 B per filename, 4 GiB per file.
+There is no error frame on the wire: a rejected frame closes the connection and the
+receiver prints a local notice.
 
 ---
 
