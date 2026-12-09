@@ -9,6 +9,9 @@ import (
 	"sync"
 )
 
+// UI is the terminal surface. Every write goes through mu, and Close marks the
+// UI closed under the same lock, so no output can reach the terminal after the
+// terminal state has been restored.
 type UI struct {
 	mu        sync.Mutex
 	prompt    string
@@ -18,6 +21,7 @@ type UI struct {
 	lines     chan string
 	done      chan struct{}
 	closeOnce sync.Once
+	closed    bool
 	raw       bool
 	restore   func()
 }
@@ -60,12 +64,18 @@ func NewWithOptions(prompt string, plain bool) *UI {
 func (u *UI) SetPrompt(prompt string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.closed {
+		return
+	}
 	u.prompt = prompt
 	if u.raw {
 		renderPromptLocked(u.out, u.prompt, u.editor.buf, u.editor.cursor)
 	}
 }
 
+// Printf writes one line unless the UI is already closed. Workers (send queue,
+// file transfers) can therefore keep calling it during shutdown without writing
+// over the restored terminal.
 func (u *UI) Printf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if !strings.HasSuffix(msg, "\n") {
@@ -74,6 +84,9 @@ func (u *UI) Printf(format string, args ...any) {
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.closed {
+		return
+	}
 
 	if u.raw {
 		_, _ = io.WriteString(u.out, "\r\033[K"+normalizeCRLF(msg))
@@ -85,10 +98,22 @@ func (u *UI) Printf(format string, args ...any) {
 
 func (u *UI) ReadLines() <-chan string { return u.lines }
 
+// RawMode reports whether this UI selected raw terminal input. It is false for
+// plain input and when raw mode was unavailable and the UI fell back to plain
+// readers.
+func (u *UI) RawMode() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.raw
+}
+
 func (u *UI) Close() {
 	u.closeOnce.Do(func() {
 		close(u.done)
 		u.mu.Lock()
+		// Mark closed before restoring: Printf and SetPrompt check this flag
+		// under the same lock, so nothing can be printed after the restore.
+		u.closed = true
 		if u.raw {
 			_, _ = io.WriteString(u.out, "\r\033[K")
 			if u.restore != nil {
@@ -115,6 +140,10 @@ func (u *UI) readRawLoop() {
 
 			for _, ev := range events {
 				u.mu.Lock()
+				if u.closed {
+					u.mu.Unlock()
+					return
+				}
 				line, submitted, sig := u.editor.apply(ev)
 				if sig == keyCtrlC || (sig == keyCtrlD && len(u.editor.buf) == 0) {
 					u.mu.Unlock()
