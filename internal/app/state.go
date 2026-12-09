@@ -22,9 +22,12 @@ type ChatEntry struct {
 }
 
 type PeerState struct {
-	PeerID  string
-	Name    string
-	Addr    string
+	PeerID string
+	Name   string
+	Addr   string
+	// Status is the last presence status announced for this peer. It drives
+	// the "is now online/away/offline" notices: unchanged updates stay silent.
+	Status  string
 	Unread  int
 	History []ChatEntry
 }
@@ -205,6 +208,19 @@ func trimHistoryLocked(ps *PeerState) {
 		ps.History[i] = ChatEntry{}
 	}
 	ps.History = ps.History[:maxHistory]
+}
+
+// SetPeerStatus records peerID's announced presence status and reports
+// whether it changed from the previously recorded value.
+func (s *State) SetPeerStatus(peerID, status string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ps := s.ensureLocked(peerID, "", "")
+	if ps.Status == status {
+		return false
+	}
+	ps.Status = status
+	return true
 }
 
 func (s *State) ensureLocked(peerID, name, addr string) *PeerState {

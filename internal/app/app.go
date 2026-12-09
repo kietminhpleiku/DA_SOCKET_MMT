@@ -194,16 +194,25 @@ func (a *App) runLoop(ctx context.Context, lines <-chan string, discEvents <-cha
 	}
 }
 
+// handleDiscoveryEvent prints one notice per status transition: "is now
+// online", "is now away", "is now offline". Updates that do not change the
+// peer's status (name or port edits, repeated same-value announcements) stay
+// silent.
 func (a *App) handleDiscoveryEvent(ev discovery.Event) {
 	switch ev.Kind {
 	case discovery.PeerOnline:
 		a.state.EnsurePeer(ev.Peer.ID, ev.Peer.Name, ev.Peer.Addr())
-		a.ui.Printf("[*] %s (%s:%d) is online", sanitizeLine(ev.Peer.Name), ev.Peer.IP, ev.Peer.TCPPort)
+		a.state.SetPeerStatus(ev.Peer.ID, string(ev.Peer.Status))
+		a.ui.Printf("[*] %s is now %s", sanitizeLine(ev.Peer.Name), sanitizeLine(string(ev.Peer.Status)))
 	case discovery.PeerUpdated:
 		a.state.EnsurePeer(ev.Peer.ID, ev.Peer.Name, ev.Peer.Addr())
-		a.ui.Printf("[*] %s is now %s", sanitizeLine(ev.Peer.Name), sanitizeLine(string(ev.Peer.Status)))
+		if a.state.SetPeerStatus(ev.Peer.ID, string(ev.Peer.Status)) {
+			a.ui.Printf("[*] %s is now %s", sanitizeLine(ev.Peer.Name), sanitizeLine(string(ev.Peer.Status)))
+		}
 	case discovery.PeerOffline:
-		a.ui.Printf("[*] %s went offline", sanitizeLine(ev.Peer.Name))
+		// Clear the recorded status so a later HELLO counts as a transition.
+		a.state.SetPeerStatus(ev.Peer.ID, "")
+		a.ui.Printf("[*] %s is now offline", sanitizeLine(ev.Peer.Name))
 	}
 }
 
