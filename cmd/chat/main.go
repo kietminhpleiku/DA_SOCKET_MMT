@@ -1,18 +1,20 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/kietminhpleiku/DA_SOCKET_MMT/internal/app"
+	"github.com/kietminhpleiku/DA_SOCKET_MMT/internal/presence"
 )
 
-// Command chat is a peer-to-peer LAN chat and file-sharing client.
-//
-// This file is the composition root: it parses flags, constructs the four
-// subsystems (discovery, chat, files, tui) and hands control to internal/app.
-// See PLAN.md §3.1 for the package graph.
-//
-// TODO(C): wire the subsystems once their constructors exist (milestones M2–M4).
 func main() {
 	name := flag.String("name", "", "display name, no spaces (required)")
 	tcpPort := flag.Int("port", 5000, "TCP port to listen on")
@@ -20,6 +22,7 @@ func main() {
 	downloads := flag.String("downloads", "downloads", "directory for received files")
 	broadcast := flag.String("broadcast", "", "override broadcast target (debugging only)")
 	plain := flag.Bool("plain", false, "disable raw terminal mode")
+	idFlag := flag.String("id", "", "optional 8-hex-char peer id (random if omitted)")
 	flag.Parse()
 
 	if *name == "" {
@@ -27,9 +30,35 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
+	if !presence.ValidName(*name) {
+		fmt.Fprintf(os.Stderr, "chat: invalid --name %q (1-32 runes, no spaces or '|')\n", *name)
+		os.Exit(2)
+	}
 
-	fmt.Fprintf(os.Stderr, "chat: %q tcp=:%d udp=:%d downloads=%s plain=%v broadcast=%q\n",
-		*name, *tcpPort, *udpPort, *downloads, *plain, *broadcast)
-	fmt.Fprintln(os.Stderr, "chat: scaffold only — runtime behaviour is implemented in milestones M2–M4 (see PLAN.md §7)")
-	os.Exit(1)
+	id := strings.ToLower(strings.TrimSpace(*idFlag))
+	if id == "" {
+		var raw [4]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			fmt.Fprintf(os.Stderr, "chat: generate peer id: %v\n", err)
+			os.Exit(1)
+		}
+		id = hex.EncodeToString(raw[:])
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	err := app.Run(ctx, app.Config{
+		Name:      *name,
+		ID:        id,
+		TCPPort:   *tcpPort,
+		UDPPort:   *udpPort,
+		Downloads: *downloads,
+		Broadcast: *broadcast,
+		Plain:     *plain,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "chat: %v\n", err)
+		os.Exit(1)
+	}
 }
