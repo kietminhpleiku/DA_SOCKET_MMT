@@ -151,6 +151,9 @@ func (r *Reader) closingBar() error {
 	return nil
 }
 
+// parseNumber rejects n > max while the digits stream in. Every caller passes a
+// cap far below math.MaxInt64/10, so the running prefix exceeds max after at
+// most 11 digits and a longer field is rejected before n can overflow.
 func parseNumber(s string, max int64, tooLarge error) (int64, error) {
 	if s == "" {
 		return 0, ErrMalformed
