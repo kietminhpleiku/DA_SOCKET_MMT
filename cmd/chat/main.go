@@ -17,7 +17,7 @@ import (
 
 func main() {
 	name := flag.String("name", "", "display name, no spaces (required)")
-	tcpPort := flag.Int("port", 5000, "TCP port to listen on")
+	tcpPort := flag.Int("port", 5000, "TCP port to listen on; omitted or 0 picks the first free port from 5000")
 	udpPort := flag.Int("udp", 9999, "UDP discovery port (same on every peer)")
 	downloads := flag.String("downloads", "downloads", "directory for received files")
 	broadcast := flag.String("broadcast", "", "override broadcast target (debugging only)")
